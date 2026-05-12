@@ -1,0 +1,328 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package org.apache.gravitino.catalog.fluss;
+
+import java.io.IOException;
+import java.time.Instant;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+import org.apache.fluss.client.Connection;
+import org.apache.fluss.client.ConnectionFactory;
+import org.apache.fluss.client.admin.Admin;
+import org.apache.fluss.config.Configuration;
+import org.apache.fluss.metadata.DatabaseDescriptor;
+import org.apache.fluss.metadata.DatabaseInfo;
+import org.apache.fluss.metadata.TableDescriptor;
+import org.apache.fluss.metadata.TableInfo;
+import org.apache.fluss.metadata.TablePath;
+import org.apache.gravitino.Catalog;
+import org.apache.gravitino.NameIdentifier;
+import org.apache.gravitino.Namespace;
+import org.apache.gravitino.Schema;
+import org.apache.gravitino.SchemaChange;
+import org.apache.gravitino.connector.CatalogInfo;
+import org.apache.gravitino.connector.CatalogOperations;
+import org.apache.gravitino.connector.HasPropertyMetadata;
+import org.apache.gravitino.connector.SupportsSchemas;
+import org.apache.gravitino.exceptions.NoSuchCatalogException;
+import org.apache.gravitino.exceptions.NoSuchSchemaException;
+import org.apache.gravitino.exceptions.NoSuchTableException;
+import org.apache.gravitino.exceptions.NonEmptySchemaException;
+import org.apache.gravitino.exceptions.SchemaAlreadyExistsException;
+import org.apache.gravitino.exceptions.TableAlreadyExistsException;
+import org.apache.gravitino.meta.AuditInfo;
+import org.apache.gravitino.rel.Column;
+import org.apache.gravitino.rel.Table;
+import org.apache.gravitino.rel.TableCatalog;
+import org.apache.gravitino.rel.TableChange;
+import org.apache.gravitino.rel.expressions.distributions.Distribution;
+import org.apache.gravitino.rel.expressions.distributions.Distributions;
+import org.apache.gravitino.rel.expressions.distributions.Strategy;
+import org.apache.gravitino.rel.expressions.sorts.SortOrder;
+import org.apache.gravitino.rel.expressions.transforms.Transform;
+import org.apache.gravitino.rel.indexes.Index;
+
+/**
+ * Routes Gravitino catalog operations to the Fluss Admin API via {@link FlussConnectorOps}. One
+ * {@link Connection} per instance; one fresh {@link org.apache.fluss.client.admin.Admin} per
+ * operation.
+ */
+public class FlussCatalogOperations implements CatalogOperations, SupportsSchemas, TableCatalog {
+
+  private FlussConnectorOps ops;
+  private CatalogInfo catalogInfo;
+
+  /** Initializes the connection and timeout from catalog properties. */
+  @Override
+  public void initialize(
+      Map<String, String> config, CatalogInfo info, HasPropertyMetadata propertiesMetadata)
+      throws RuntimeException {
+    this.catalogInfo = info;
+    Configuration flussConfig = buildFlussConfig(config);
+    Connection connection = ConnectionFactory.createConnection(flussConfig);
+    long timeoutMs =
+        parseLongOrDefault(
+            config.get(FlussPropertyKeys.CLIENT_REQUEST_TIMEOUT_MS),
+            FlussPropertyKeys.DEFAULT_REQUEST_TIMEOUT_MS);
+    this.ops = new FlussConnectorOps(connection, timeoutMs);
+  }
+
+  // ---------- Schemas ----------
+
+  @Override
+  public NameIdentifier[] listSchemas(Namespace namespace) throws NoSuchCatalogException {
+    List<String> databases = ops.withAdmin("listDatabases", Admin::listDatabases);
+    return databases.stream().map(NameIdentifier::of).toArray(NameIdentifier[]::new);
+  }
+
+  @Override
+  public Schema createSchema(NameIdentifier ident, String comment, Map<String, String> properties)
+      throws NoSuchCatalogException, SchemaAlreadyExistsException {
+    String databaseName = ident.name();
+    DatabaseDescriptor descriptor =
+        DatabaseDescriptor.builder()
+            .comment(comment)
+            .customProperties(properties == null ? Collections.emptyMap() : properties)
+            .build();
+
+    ops.withAdmin(
+        "createDatabase",
+        admin -> admin.createDatabase(databaseName, descriptor, false),
+        "databaseName",
+        databaseName);
+
+    return FlussSchema.builder()
+        .withName(databaseName)
+        .withComment(comment)
+        .withProperties(properties)
+        .withAuditInfo(currentAudit())
+        .build();
+  }
+
+  @Override
+  public Schema loadSchema(NameIdentifier ident) throws NoSuchSchemaException {
+    String databaseName = ident.name();
+
+    DatabaseInfo databaseInfo =
+        ops.withAdmin(
+            "getDatabaseInfo",
+            admin -> admin.getDatabaseInfo(databaseName),
+            "databaseName",
+            databaseName);
+    return FlussSchema.builder()
+        .withName(databaseInfo.getDatabaseName())
+        .withComment(databaseInfo.getDatabaseDescriptor().getComment().orElse(null))
+        .withProperties(databaseInfo.getDatabaseDescriptor().getCustomProperties())
+        .withAuditInfo(currentAudit())
+        .build();
+  }
+
+  @Override
+  public Schema alterSchema(NameIdentifier ident, SchemaChange... changes)
+      throws NoSuchSchemaException {
+    // Fluss alterDatabase is limited; in Phase 1 we re-load and let unsupported changes fail.
+    throw new UnsupportedOperationException(
+        "Fluss does not support schema alteration through this API");
+  }
+
+  @Override
+  public boolean dropSchema(NameIdentifier ident, boolean cascade) throws NonEmptySchemaException {
+    String databaseName = ident.name();
+    try {
+      ops.withAdmin(
+          "dropDatabase",
+          admin -> admin.dropDatabase(databaseName, false, cascade),
+          "databaseName",
+          databaseName,
+          "cascade",
+          cascade);
+      return true;
+    } catch (NoSuchSchemaException e) {
+      return false;
+    }
+  }
+
+  // ---------- Tables ----------
+
+  @Override
+  public NameIdentifier[] listTables(Namespace namespace) throws NoSuchSchemaException {
+    String databaseName = namespace.level(namespace.length() - 1);
+    List<String> tables =
+        ops.withAdmin(
+            "listTables", admin -> admin.listTables(databaseName), "databaseName", databaseName);
+    return tables.stream().map(NameIdentifier::of).toArray(NameIdentifier[]::new);
+  }
+
+  @Override
+  public Table loadTable(NameIdentifier ident) throws NoSuchTableException {
+    TablePath tablePath = pathOf(ident);
+    TableInfo tableInfo =
+        ops.withAdmin(
+            "getTableInfo", admin -> admin.getTableInfo(tablePath), "tablePath", tablePath);
+    return toGravitinoTable(tableInfo);
+  }
+
+  @Override
+  public Table createTable(
+      NameIdentifier ident,
+      Column[] columns,
+      String comment,
+      Map<String, String> properties,
+      Transform[] partitioning,
+      Distribution distribution,
+      SortOrder[] sortOrders,
+      Index[] indexes)
+      throws NoSuchSchemaException, TableAlreadyExistsException {
+    if (sortOrders != null && sortOrders.length > 0) {
+      throw new IllegalArgumentException("Fluss tables do not support sort orders");
+    }
+    if (distribution != null
+        && distribution.strategy() != Distributions.NONE.strategy()
+        && distribution.strategy() != Strategy.HASH) {
+      throw new IllegalArgumentException(
+          "Fluss only supports HASH distribution, got " + distribution.strategy());
+    }
+
+    TableDescriptor descriptor =
+        FlussDescriptorBuilders.buildTableDescriptor(
+            columns, comment, properties, partitioning, distribution, indexes);
+    TablePath tablePath = pathOf(ident);
+    ops.withAdmin(
+        "createTable",
+        admin -> admin.createTable(tablePath, descriptor, false),
+        "tablePath",
+        tablePath);
+    return loadTable(ident);
+  }
+
+  @Override
+  public Table alterTable(NameIdentifier ident, TableChange... changes)
+      throws NoSuchTableException, IllegalArgumentException {
+    FlussTableChangeApplier.validate(changes);
+    TablePath path = pathOf(ident);
+    ops.withAdmin(
+        "alterTable",
+        admin -> admin.alterTable(path, FlussDescriptorBuilders.toFlussChanges(changes), false),
+        "path",
+        path);
+    return loadTable(ident);
+  }
+
+  @Override
+  public boolean dropTable(NameIdentifier ident) {
+    TablePath path = pathOf(ident);
+    try {
+      ops.withAdmin("dropTable", admin -> admin.dropTable(path, false), "path", path);
+      return true;
+    } catch (NoSuchTableException e) {
+      return false;
+    }
+  }
+
+  @Override
+  public boolean purgeTable(NameIdentifier ident) {
+    return dropTable(ident);
+  }
+
+  // ---------- lifecycle ----------
+
+  @Override
+  public void close() throws IOException {
+    if (ops != null) ops.close();
+  }
+
+  // ---------- helpers ----------
+  private TablePath pathOf(NameIdentifier ident) {
+    String db = ident.namespace().level(ident.namespace().length() - 1);
+    return new TablePath(db, ident.name());
+  }
+
+  private FlussTable toGravitinoTable(TableInfo info) {
+    List<Column> columns =
+        info.getSchema().getColumns().stream()
+            .map(
+                c ->
+                    FlussColumn.builder()
+                        .withName(c.getName())
+                        .withDataType(FlussDataTypeConverter.fromFluss(c.getDataType()))
+                        .withComment(c.getComment().orElse(null))
+                        .withNullable(c.getDataType().isNullable())
+                        .build())
+            .collect(Collectors.toList());
+
+    return FlussTable.builder()
+        .withName(info.getTablePath().getTableName())
+        .withColumns(columns.toArray(new Column[0]))
+        .withComment(info.getComment().orElse(null))
+        .withProperties(info.getProperties().toMap())
+        .withAuditInfo(currentAudit())
+        .build();
+  }
+
+  private static Configuration buildFlussConfig(Map<String, String> catalogProps) {
+    Configuration c = new Configuration();
+    String bootstrap = catalogProps.get(FlussPropertyKeys.BOOTSTRAP_SERVERS);
+    if (bootstrap == null || bootstrap.isEmpty()) {
+      throw new IllegalArgumentException(
+          "Missing required catalog property: " + FlussPropertyKeys.BOOTSTRAP_SERVERS);
+    }
+    c.setString("bootstrap.servers", bootstrap);
+    // Forward gravitino.bypass.* to the Fluss client.
+    catalogProps.forEach(
+        (k, v) -> {
+          if (k.startsWith(FlussPropertyKeys.GRAVITINO_BYPASS_PREFIX)) {
+            c.setString(k.substring(FlussPropertyKeys.GRAVITINO_BYPASS_PREFIX.length()), v);
+          }
+        });
+    return c;
+  }
+
+  private static long parseLongOrDefault(String v, long fallback) {
+    try {
+      return v == null ? fallback : Long.parseLong(v);
+    } catch (NumberFormatException e) {
+      return fallback;
+    }
+  }
+
+  private AuditInfo currentAudit() {
+    String creator = "unknown";
+    if (catalogInfo != null && catalogInfo.auditInfo() != null) {
+      creator = catalogInfo.auditInfo().creator();
+    }
+    return AuditInfo.builder().withCreator(creator).withCreateTime(Instant.now()).build();
+  }
+
+  @Override
+  public void testConnection(
+      NameIdentifier catalogIdent,
+      Catalog.Type type,
+      String provider,
+      String comment,
+      Map<String, String> properties)
+      throws Exception {
+    Configuration flussConfig = buildFlussConfig(properties);
+    try (Connection connection = ConnectionFactory.createConnection(flussConfig);
+        Admin admin = connection.getAdmin()) {
+      admin.listDatabases().get();
+    }
+  }
+}

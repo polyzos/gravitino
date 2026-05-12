@@ -84,6 +84,12 @@ public class ContainerSuite implements Closeable {
   private static volatile ClickHouseContainer clickHouseContainer;
   private static volatile ClickHouseContainer clickHouseClusterContainer;
   private static volatile ZooKeeperContainer zooKeeperContainer;
+  private static volatile FlussContainer flussCoordinatorContainer;
+  private static volatile FlussContainer flussTabletServerContainer;
+  /** Dedicated docker network for the Fluss cluster; created when the global network is absent. */
+  private static volatile Network flussNetwork;
+  /** ZooKeeper dedicated to the Fluss cluster (may differ from the shared zooKeeperContainer). */
+  private static volatile ZooKeeperContainer flussZooKeeperContainer;
 
   private static volatile GravitinoLocalStackContainer gravitinoLocalStackContainer;
 
@@ -648,6 +654,86 @@ public class ContainerSuite implements Closeable {
     }
   }
 
+  /**
+   * Starts a single-node Apache Fluss cluster (ZooKeeper + 1 CoordinatorServer + 1 TabletServer).
+   * Idempotent: subsequent calls are no-ops.
+   *
+   * <p>When the global gravitino-ci network is not available (e.g. running locally without
+   * mac-docker-connector / OrbStack), a dedicated {@link Network} is created so that the ZooKeeper,
+   * coordinator, and tablet-server containers can resolve each other by hostname.
+   */
+  public void startFlussContainer() {
+    ITUtils.cleanDisk();
+    if (flussCoordinatorContainer == null) {
+      synchronized (ContainerSuite.class) {
+        if (flussCoordinatorContainer == null) {
+          initIfNecessary();
+
+          // Use the global gravitino-ci network when available; otherwise create a private one
+          // so containers share a DNS namespace and can resolve each other by hostname.
+          Network activeNetwork = network;
+          if (activeNetwork == null) {
+            flussNetwork = closer.register(Network.newNetwork());
+            activeNetwork = flussNetwork;
+          }
+
+          // Dedicated ZooKeeper for the Fluss cluster on the active network
+          ZooKeeperContainer.Builder zkBuilder =
+              ZooKeeperContainer.builder()
+                  .withHostName(ZooKeeperContainer.HOST_NAME)
+                  .withExposePorts(ImmutableSet.of(ZooKeeperContainer.ZK_PORT))
+                  .withNetwork(activeNetwork);
+          flussZooKeeperContainer = closer.register(zkBuilder.build());
+          flussZooKeeperContainer.start();
+
+          String zkAddress =
+              String.format("%s:%d", ZooKeeperContainer.HOST_NAME, ZooKeeperContainer.ZK_PORT);
+
+          FlussContainer.Builder coordBuilder =
+              FlussContainer.builder(FlussContainer.Role.COORDINATOR)
+                  .withZkAddress(zkAddress)
+                  .withNetwork(activeNetwork);
+          FlussContainer coordinator = closer.register(coordBuilder.build());
+          try {
+            coordinator.start();
+          } catch (Exception e) {
+            LOG.error("Failed to start Fluss CoordinatorServer container", e);
+            throw new RuntimeException("Failed to start Fluss CoordinatorServer container", e);
+          }
+          flussCoordinatorContainer = coordinator;
+
+          FlussContainer.Builder tabletBuilder =
+              FlussContainer.builder(FlussContainer.Role.TABLET)
+                  .withZkAddress(zkAddress)
+                  .withTabletServerId(0)
+                  .withNetwork(activeNetwork);
+          FlussContainer tabletServer = closer.register(tabletBuilder.build());
+          try {
+            tabletServer.start();
+          } catch (Exception e) {
+            LOG.error("Failed to start Fluss TabletServer container", e);
+            throw new RuntimeException("Failed to start Fluss TabletServer container", e);
+          }
+          flussTabletServerContainer = tabletServer;
+        }
+      }
+    }
+  }
+
+  /**
+   * @return the running Fluss CoordinatorServer container, or {@code null} if not started.
+   */
+  public FlussContainer getFlussCoordinatorContainer() {
+    return flussCoordinatorContainer;
+  }
+
+  /**
+   * @return the running Fluss TabletServer container, or {@code null} if not started.
+   */
+  public FlussContainer getFlussTabletServerContainer() {
+    return flussTabletServerContainer;
+  }
+
   public ClickHouseContainer getClickHouseContainer() {
     return clickHouseContainer;
   }
@@ -892,6 +978,10 @@ public class ContainerSuite implements Closeable {
       dorisContainer = null;
       kerberosHiveContainer = null;
       sqlBaseHiveContainer = null;
+      flussCoordinatorContainer = null;
+      flussTabletServerContainer = null;
+      flussZooKeeperContainer = null;
+      flussNetwork = null;
       pgContainerMap.clear();
     } catch (Exception e) {
       LOG.error("Failed to close ContainerEnvironment", e);
