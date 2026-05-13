@@ -48,6 +48,9 @@ dependencies {
   compileOnly("org.apache.flink:flink-table-api-java:$flinkVersion")
   compileOnly("org.apache.paimon:paimon-flink-$flinkMajorVersion:$paimonVersion")
   compileOnly(libs.flinkjdbc18)
+  // Phase 1.4 — Fluss Flink-1.18 baseline; the v1.18 subclasses need the shaded
+  // Fluss-Flink artifact on their compile classpath in addition to flink-common.
+  compileOnly(libs.fluss.flink118)
   compileOnly(libs.hive2.common) {
     exclude("org.eclipse.jetty.aggregate", "jetty-all")
     exclude("org.eclipse.jetty.orbit", "javax.servlet")
@@ -77,6 +80,9 @@ dependencies {
   testImplementation(libs.metrics.core)
   testImplementation(libs.flinkjdbc18)
   testImplementation(libs.minikdc)
+  // Phase 1.4 — Fluss adapter IT classpath.
+  testImplementation(libs.fluss.client)
+  testImplementation(libs.fluss.flink118)
 
   testImplementation("org.apache.iceberg:iceberg-core:$icebergVersion")
   testImplementation("org.apache.iceberg:iceberg-hive-metastore:$icebergVersion")
@@ -187,6 +193,10 @@ tasks.test {
     dependsOn(":catalogs:catalog-jdbc-mysql:runtimeJars")
     dependsOn(":catalogs:catalog-jdbc-postgresql:jar")
     dependsOn(":catalogs:catalog-jdbc-postgresql:runtimeJars")
+    // Phase 1.4 — the embedded Gravitino server loads catalog-fluss as a provider plugin;
+    // without these the test runs against a stale catalog-fluss jar in build/libs/.
+    dependsOn(":catalogs:catalog-fluss:jar")
+    dependsOn(":catalogs:catalog-fluss:runtimeJars")
   }
 }
 

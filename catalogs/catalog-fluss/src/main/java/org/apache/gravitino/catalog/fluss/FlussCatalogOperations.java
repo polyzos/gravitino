@@ -24,6 +24,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.fluss.client.Connection;
 import org.apache.fluss.client.ConnectionFactory;
 import org.apache.fluss.client.admin.Admin;
@@ -90,7 +91,12 @@ public class FlussCatalogOperations implements CatalogOperations, SupportsSchema
   @Override
   public NameIdentifier[] listSchemas(Namespace namespace) throws NoSuchCatalogException {
     List<String> databases = ops.withAdmin("listDatabases", Admin::listDatabases);
-    return databases.stream().map(NameIdentifier::of).toArray(NameIdentifier[]::new);
+    // Preserve the full namespace path on each returned identifier; the server's
+    // SchemaNormalizeDispatcher derives the catalog identifier from element[0] and requires
+    // a non-empty namespace.
+    return databases.stream()
+        .map(name -> NameIdentifier.of(ArrayUtils.add(namespace.levels(), name)))
+        .toArray(NameIdentifier[]::new);
   }
 
   @Override
@@ -168,7 +174,12 @@ public class FlussCatalogOperations implements CatalogOperations, SupportsSchema
     List<String> tables =
         ops.withAdmin(
             "listTables", admin -> admin.listTables(databaseName), "databaseName", databaseName);
-    return tables.stream().map(NameIdentifier::of).toArray(NameIdentifier[]::new);
+    // Preserve the full namespace path on each returned identifier; the server's
+    // TableNormalizeDispatcher derives the catalog identifier from element[0] and requires
+    // a non-empty namespace.
+    return tables.stream()
+        .map(name -> NameIdentifier.of(ArrayUtils.add(namespace.levels(), name)))
+        .toArray(NameIdentifier[]::new);
   }
 
   @Override

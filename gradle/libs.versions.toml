@@ -300,6 +300,7 @@ commons-cli-new = { group = "commons-cli", name = "commons-cli", version.ref = "
 sun-activation = { group = "com.sun.activation", name = "javax.activation", version.ref = "sun-activation-version" }
 kafka-clients = { group = "org.apache.kafka", name = "kafka-clients", version.ref = "kafka" }
 fluss-client = { group = "org.apache.fluss", name = "fluss-client", version.ref = "fluss" }
+fluss-flink118 = { group = "org.apache.fluss", name = "fluss-flink-1.18", version.ref = "fluss" }
 kafka = { group = "org.apache.kafka", name = "kafka_2.12", version.ref = "kafka" }
 curator-test = { group = "org.apache.curator", name = "curator-test", version.ref = "curator"}
 cglib = { group = "cglib", name = "cglib", version.ref = "cglib"}

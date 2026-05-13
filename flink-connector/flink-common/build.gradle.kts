@@ -53,6 +53,11 @@ dependencies {
   compileOnly("org.apache.flink:flink-table-api-java:$flinkVersion")
   compileOnly("org.apache.paimon:paimon-flink-$flinkMajorVersion:$paimonVersion")
   compileOnly(libs.flinkjdbc18)
+  // Phase 1.4 — Flink adapter for the Fluss catalog. The Fluss-Flink-1.18 artifact ships
+  // a shaded jar that contains fluss-flink-common (the catalog/factory classes) plus the
+  // 1.18-specific adapter shims, so we only need this single coordinate at compile time.
+  compileOnly(libs.fluss.client)
+  compileOnly(libs.fluss.flink118)
 
   compileOnly(libs.hive2.exec) {
     artifact {
@@ -97,6 +102,9 @@ dependencies {
   testImplementation(libs.metrics.core)
   testImplementation(libs.flinkjdbc18)
   testImplementation(libs.minikdc)
+  // Phase 1.4 — Fluss adapter IT classpath.
+  testImplementation(libs.fluss.client)
+  testImplementation(libs.fluss.flink118)
 
   testImplementation("org.apache.iceberg:iceberg-core:$icebergVersion")
   testImplementation("org.apache.iceberg:iceberg-hive-metastore:$icebergVersion")
@@ -185,6 +193,16 @@ dependencies {
 }
 
 tasks.test {
+  // Abstract IT bases live here (FlinkFlussCatalogIT, FlinkPaimonCatalogIT, etc.) but their
+  // concrete *IT118 / *IT119 / … runners only live in the per-baseline modules. When IntelliJ
+  // (or any untargeted gradle invocation) runs `--tests "*IT118"`, this task receives the
+  // filter too and would otherwise fail with "No tests found for given includes". Allow zero
+  // matches here so the matching baseline task (e.g. :flink-connector:flink-1.18:test) does
+  // the actual work.
+  filter {
+    isFailOnNoMatchingTests = false
+  }
+
   val skipITs = project.hasProperty("skipITs")
   if (skipITs) {
     exclude("**/integration/test/**")
