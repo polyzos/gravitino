@@ -31,6 +31,16 @@ public final class FlussPropertyKeys {
   /** Default sync timeout when not configured by the operator. */
   public static final long DEFAULT_REQUEST_TIMEOUT_MS = 60_000L;
 
+  /**
+   * Interval (ms) at which the Fluss authorization plugin runs its ACL drift reconciler. Set to
+   * {@code 0} (the default) to disable reconciliation — synchronous grant/revoke pushes remain
+   * active either way.
+   */
+  public static final String RECONCILE_INTERVAL_MS = "reconcile.interval-ms";
+
+  /** Default value for {@link #RECONCILE_INTERVAL_MS}: reconciliation is disabled. */
+  public static final long DEFAULT_RECONCILE_INTERVAL_MS = 0L;
+
   /** Prefix for server-side Fluss client tuning; never reaches engine runtimes. */
   public static final String GRAVITINO_BYPASS_PREFIX = "gravitino.bypass.";
 

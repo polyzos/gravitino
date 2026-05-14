@@ -43,6 +43,15 @@ public class FlussCatalogPropertiesMetadata extends BaseCatalogPropertiesMetadat
                   false,
                   FlussPropertyKeys.DEFAULT_REQUEST_TIMEOUT_MS,
                   false))
+          .put(
+              FlussPropertyKeys.RECONCILE_INTERVAL_MS,
+              PropertyEntry.longOptionalPropertyEntry(
+                  FlussPropertyKeys.RECONCILE_INTERVAL_MS,
+                  "Interval (ms) for the Fluss authorization-plugin ACL drift reconciler. "
+                      + "0 disables reconciliation; synchronous grant/revoke pushes still happen.",
+                  false,
+                  FlussPropertyKeys.DEFAULT_RECONCILE_INTERVAL_MS,
+                  false))
           .build();
 
   @Override

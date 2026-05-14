@@ -689,10 +689,21 @@ public class ContainerSuite implements Closeable {
           String zkAddress =
               String.format("%s:%d", ZooKeeperContainer.HOST_NAME, ZooKeeperContainer.ZK_PORT);
 
+          // Phase 2 ACL tests need Fluss's authorizer enabled. ANONYMOUS is added as a super
+          // user so the unauthenticated test client (which connects without SASL) keeps full
+          // catalog privileges — Phase 1's CatalogFlussIT continues to work, and the new
+          // FlussAuthorizationPluginIT can drive createAcls / dropAcls. The default authorizer
+          // type is "default" (Fluss's built-in implementation).
+          String authorizerProps =
+              "authorizer.enabled: true\n"
+                  + "authorizer.type: default\n"
+                  + "super.users: User:ANONYMOUS\n";
+
           FlussContainer.Builder coordBuilder =
               FlussContainer.builder(FlussContainer.Role.COORDINATOR)
                   .withZkAddress(zkAddress)
-                  .withNetwork(activeNetwork);
+                  .withNetwork(activeNetwork)
+                  .withExtraProperties(authorizerProps);
           FlussContainer coordinator = closer.register(coordBuilder.build());
           try {
             coordinator.start();
@@ -706,7 +717,8 @@ public class ContainerSuite implements Closeable {
               FlussContainer.builder(FlussContainer.Role.TABLET)
                   .withZkAddress(zkAddress)
                   .withTabletServerId(0)
-                  .withNetwork(activeNetwork);
+                  .withNetwork(activeNetwork)
+                  .withExtraProperties(authorizerProps);
           FlussContainer tabletServer = closer.register(tabletBuilder.build());
           try {
             tabletServer.start();

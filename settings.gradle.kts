@@ -45,6 +45,7 @@ include(
 
 include("catalogs:catalog-fileset")
 include("catalogs:catalog-fluss")
+include("catalogs:catalog-fluss-common")
 include("catalogs:catalog-kafka")
 include("catalogs:catalog-model")
 
@@ -69,7 +70,7 @@ include("iceberg:iceberg-common")
 include("iceberg:iceberg-rest-server")
 include("lance:lance-common")
 include("lance:lance-rest-server")
-include("authorizations:authorization-ranger", "authorizations:authorization-common", "authorizations:authorization-chain")
+include("authorizations:authorization-ranger", "authorizations:authorization-common", "authorizations:authorization-chain", "authorizations:authorization-fluss")
 val skipTrinoConnector: Boolean =
   gradle.startParameter.projectProperties["skipTrinoConnector"]?.toBoolean() ?: false
 if (!skipTrinoConnector) {

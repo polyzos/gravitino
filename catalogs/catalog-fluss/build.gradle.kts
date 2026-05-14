@@ -29,6 +29,10 @@ dependencies {
   compileOnly(project(":common"))
   compileOnly(project(":core"))
 
+  // Shared Fluss glue (FlussConnectorOps, FlussExceptionMapper, FlussPropertyKeys, FlussConfigs).
+  // Bundled into this catalog's runtimeJars via implementation scope.
+  implementation(project(":catalogs:catalog-fluss-common"))
+
   implementation(libs.fluss.client)
   implementation(libs.guava)
   implementation(libs.slf4j.api)
@@ -36,6 +40,7 @@ dependencies {
   testImplementation(project(":api"))
   testImplementation(project(":common"))
   testImplementation(project(":core"))
+  testImplementation(project(":catalogs:catalog-fluss-common"))
   testImplementation(project(":integration-test-common", "testArtifacts"))
 
   testImplementation(libs.fluss.client)
