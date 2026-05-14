@@ -35,6 +35,8 @@ import org.apache.paimon.catalog.Catalog.DatabaseNotExistException;
 import org.apache.paimon.catalog.Catalog.TableAlreadyExistException;
 import org.apache.paimon.catalog.Catalog.TableNotExistException;
 import org.apache.paimon.catalog.Identifier;
+import org.apache.paimon.privilege.PrivilegeManager;
+import org.apache.paimon.privilege.PrivilegedCatalog;
 import org.apache.paimon.schema.Schema;
 import org.apache.paimon.table.Table;
 
@@ -50,6 +52,21 @@ public class PaimonCatalogOps implements AutoCloseable {
         paimonBackendCatalogWrapper.getCatalog() != null,
         "Can not load Paimon backend catalog instance.");
     catalog = paimonBackendCatalogWrapper.getCatalog();
+  }
+
+  /**
+   * Returns Paimon's {@link PrivilegeManager} if this catalog was opened against an initialised
+   * privilege store (i.e. {@link CatalogUtils#loadCatalogBackend} wrapped the raw catalog in a
+   * {@link PrivilegedCatalog} because the config carried {@code paimon.user}/{@code
+   * paimon.password} options), or {@link java.util.Optional#empty()} otherwise.
+   *
+   * <p>Used by the Phase-3 wiring to obtain the propagator's manager handle.
+   */
+  public java.util.Optional<PrivilegeManager> privilegeManager() {
+    if (catalog instanceof PrivilegedCatalog) {
+      return java.util.Optional.of(((PrivilegedCatalog) catalog).privilegeManager());
+    }
+    return java.util.Optional.empty();
   }
 
   @Override

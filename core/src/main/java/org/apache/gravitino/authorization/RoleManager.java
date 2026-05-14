@@ -37,6 +37,8 @@ import org.apache.gravitino.exceptions.RoleAlreadyExistsException;
 import org.apache.gravitino.meta.AuditInfo;
 import org.apache.gravitino.meta.RoleEntity;
 import org.apache.gravitino.storage.IdGenerator;
+import org.apache.gravitino.tiering.LakeTieringIndex;
+import org.apache.gravitino.tiering.TieringWriteGuard;
 import org.apache.gravitino.utils.MetadataObjectUtil;
 import org.apache.gravitino.utils.PrincipalUtils;
 import org.slf4j.Logger;
@@ -52,10 +54,16 @@ class RoleManager {
   private static final Logger LOG = LoggerFactory.getLogger(RoleManager.class);
   private final EntityStore store;
   private final IdGenerator idGenerator;
+  private final TieringWriteGuard tieringWriteGuard;
 
   RoleManager(EntityStore store, IdGenerator idGenerator) {
+    this(store, idGenerator, new TieringWriteGuard(LakeTieringIndex.EMPTY));
+  }
+
+  RoleManager(EntityStore store, IdGenerator idGenerator, TieringWriteGuard tieringWriteGuard) {
     this.store = store;
     this.idGenerator = idGenerator;
+    this.tieringWriteGuard = tieringWriteGuard;
   }
 
   RoleEntity createRole(
@@ -64,6 +72,9 @@ class RoleManager {
       Map<String, String> properties,
       List<SecurableObject> securableObjects)
       throws RoleAlreadyExistsException {
+    // Phase-3 tiering write protection: refuse any MODIFY_TABLE in the initial role
+    // payload that targets an ACTIVE tier-managed lake table.
+    tieringWriteGuard.validate(securableObjects);
     RoleEntity roleEntity =
         RoleEntity.builder()
             .withId(idGenerator.nextId())

@@ -34,6 +34,12 @@ dependencies {
   implementation(libs.fluss.client)
   implementation(libs.slf4j.api)
 
+  // Tests need NameIdentifier (api) and the LakeTierIndex SPI (core) on the
+  // test classpath - compileOnly above only covers main-source compilation.
+  testImplementation(project(":api"))
+  testImplementation(project(":common"))
+  testImplementation(project(":core"))
+  testImplementation(project(":core", "testArtifacts"))
   testImplementation(libs.junit.jupiter.api)
   testRuntimeOnly(libs.junit.jupiter.engine)
 }

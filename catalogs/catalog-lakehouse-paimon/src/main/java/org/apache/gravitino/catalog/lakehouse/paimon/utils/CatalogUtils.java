@@ -46,6 +46,7 @@ import org.apache.paimon.catalog.Catalog;
 import org.apache.paimon.catalog.CatalogContext;
 import org.apache.paimon.catalog.CatalogFactory;
 import org.apache.paimon.options.Options;
+import org.apache.paimon.privilege.PrivilegedCatalog;
 
 /** Utilities of {@link Catalog} to support catalog management. */
 public class CatalogUtils {
@@ -95,9 +96,10 @@ public class CatalogUtils {
     Preconditions.checkArgument(
         PaimonCatalogBackend.FILESYSTEM.name().equalsIgnoreCase(paimonConfig.get(CATALOG_BACKEND)));
 
-    CatalogContext catalogContext =
-        CatalogContext.create(Options.fromMap(paimonConfig.getAllConfig()), configuration);
-    return CatalogFactory.createCatalog(catalogContext);
+    Options options = Options.fromMap(paimonConfig.getAllConfig());
+    CatalogContext catalogContext = CatalogContext.create(options, configuration);
+    Catalog catalog = CatalogFactory.createCatalog(catalogContext);
+    return PrivilegedCatalog.tryToCreate(catalog, options);
   }
 
   /**
@@ -109,10 +111,15 @@ public class CatalogUtils {
   @SuppressWarnings("FormatStringAnnotation")
   public static Catalog loadCatalogBackendWithSimpleAuth(PaimonConfig paimonConfig) {
     checkPaimonConfig(paimonConfig);
-    CatalogContext catalogContext =
-        CatalogContext.create(Options.fromMap(paimonConfig.getAllConfig()));
+    Options options = Options.fromMap(paimonConfig.getAllConfig());
+    CatalogContext catalogContext = CatalogContext.create(options);
     try {
-      return CatalogFactory.createCatalog(catalogContext);
+      Catalog catalog = CatalogFactory.createCatalog(catalogContext);
+      // Phase-3 Paimon integration: when the catalog config carries Paimon's PrivilegedCatalog
+      // user/password options, tryToCreate wraps the raw catalog so PaimonTieringPropagator can
+      // obtain a live PrivilegeManager. When those options are absent, tryToCreate returns the
+      // original catalog unchanged — opt-in semantics, no behaviour change for existing setups.
+      return PrivilegedCatalog.tryToCreate(catalog, options);
     } catch (RuntimeException e) {
       if (e.getCause() instanceof SQLException
           && e.getCause().getMessage().contains("Access denied")) {

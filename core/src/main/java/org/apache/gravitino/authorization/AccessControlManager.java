@@ -38,6 +38,9 @@ import org.apache.gravitino.exceptions.UserAlreadyExistsException;
 import org.apache.gravitino.lock.LockType;
 import org.apache.gravitino.lock.TreeLockUtils;
 import org.apache.gravitino.storage.IdGenerator;
+import org.apache.gravitino.tiering.LakeTieringIndex;
+import org.apache.gravitino.tiering.LakeTieringPropagator;
+import org.apache.gravitino.tiering.TieringWriteGuard;
 import org.apache.gravitino.utils.MetadataObjectUtil;
 
 /**
@@ -52,9 +55,40 @@ public class AccessControlManager implements AccessControlDispatcher {
   private final List<String> serviceAdmins;
 
   public AccessControlManager(EntityStore store, IdGenerator idGenerator, Config config) {
-    this.roleManager = new RoleManager(store, idGenerator);
+    this(store, idGenerator, config, LakeTieringIndex.EMPTY, LakeTieringPropagator.NOOP);
+  }
+
+  /**
+   * Phase-3 entry point with the lake-tier index — preserved for tests that exercise just the
+   * write-protection guard.
+   */
+  public AccessControlManager(
+      EntityStore store, IdGenerator idGenerator, Config config, LakeTieringIndex tieringIndex) {
+    this(store, idGenerator, config, tieringIndex, LakeTieringPropagator.NOOP);
+  }
+
+  /**
+   * Phase-3 entry point with both the lake-tier index (drives the write-protection guard) and the
+   * lake-tier propagator (drives grant push-down to lake-side authorizers that need out-of-band
+   * synchronisation, today Paimon's privilege subsystem).
+   *
+   * @param store the entity store.
+   * @param idGenerator the id generator.
+   * @param config the server configuration.
+   * @param tieringIndex the lake-tier lookup. Pass {@link LakeTieringIndex#EMPTY} to disable.
+   * @param tieringPropagator the propagator invoked on role-to-user grants/revokes. Pass {@link
+   *     LakeTieringPropagator#NOOP} to disable.
+   */
+  public AccessControlManager(
+      EntityStore store,
+      IdGenerator idGenerator,
+      Config config,
+      LakeTieringIndex tieringIndex,
+      LakeTieringPropagator tieringPropagator) {
+    TieringWriteGuard guard = new TieringWriteGuard(tieringIndex);
+    this.roleManager = new RoleManager(store, idGenerator, guard);
     this.userGroupManager = new UserGroupManager(store, idGenerator);
-    this.permissionManager = new PermissionManager(store, roleManager);
+    this.permissionManager = new PermissionManager(store, roleManager, guard, tieringPropagator);
     this.serviceAdmins = config.get(Configs.SERVICE_ADMINS);
   }
 

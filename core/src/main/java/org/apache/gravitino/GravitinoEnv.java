@@ -102,6 +102,7 @@ import org.apache.gravitino.storage.IdGenerator;
 import org.apache.gravitino.storage.RandomIdGenerator;
 import org.apache.gravitino.tag.TagDispatcher;
 import org.apache.gravitino.tag.TagManager;
+import org.apache.gravitino.tiering.EntityStoreLakeTieringIndex;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -648,8 +649,12 @@ public class GravitinoEnv {
     // Create and initialize access control related modules
     boolean enableAuthorization = config.get(Configs.ENABLE_AUTHORIZATION);
     if (enableAuthorization) {
+      // Phase-3 wiring: the index is metalake-wide and streaming-vendor-neutral. It walks any lake
+      // TableEntity carrying the gravitino.tiering.source back-reference, so a single instance
+      // covers every Fluss / future-streaming catalog in the metalake.
       AccessControlManager accessControlManager =
-          new AccessControlManager(entityStore, idGenerator, config);
+          new AccessControlManager(
+              entityStore, idGenerator, config, new EntityStoreLakeTieringIndex(entityStore));
       AccessControlEventDispatcher accessControlEventDispatcher =
           new AccessControlEventDispatcher(eventBus, accessControlManager);
       this.accessControlDispatcher = new AccessControlHookDispatcher(accessControlEventDispatcher);

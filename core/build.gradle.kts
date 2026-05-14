@@ -124,3 +124,18 @@ jmh {
   resultFormat = "csv"
   resultsFile = file("$buildDir/reports/jmh/results.csv")
 }
+
+// Publish :core's test classes as a `testArtifacts` configuration so other modules
+// (e.g. catalog-fluss-common) can consume helpers like TestMemoryEntityStore.InMemoryEntityStore
+// via `testImplementation(project(":core", "testArtifacts"))`.
+val coreTestJar by tasks.registering(Jar::class) {
+  archiveClassifier.set("tests")
+  from(sourceSets["test"].output)
+  dependsOn(tasks.named("compileTestJava"))
+}
+
+configurations.maybeCreate("testArtifacts")
+
+artifacts {
+  add("testArtifacts", coreTestJar)
+}

@@ -35,10 +35,15 @@ import org.apache.fluss.metadata.TableDescriptor;
 import org.apache.fluss.metadata.TableInfo;
 import org.apache.fluss.metadata.TablePath;
 import org.apache.gravitino.Catalog;
+import org.apache.gravitino.GravitinoEnv;
 import org.apache.gravitino.NameIdentifier;
 import org.apache.gravitino.Namespace;
 import org.apache.gravitino.Schema;
 import org.apache.gravitino.SchemaChange;
+import org.apache.gravitino.catalog.TableDispatcher;
+import org.apache.gravitino.catalog.fluss.tiering.EntityStoreFlussTieringLinkStore;
+import org.apache.gravitino.catalog.fluss.tiering.FlussLakeTableRegistrar;
+import org.apache.gravitino.catalog.fluss.tiering.FlussTieringLinkObserver;
 import org.apache.gravitino.connector.CatalogInfo;
 import org.apache.gravitino.connector.CatalogOperations;
 import org.apache.gravitino.connector.HasPropertyMetadata;
@@ -63,6 +68,8 @@ import org.apache.gravitino.rel.expressions.transforms.Transform;
 import org.apache.gravitino.rel.expressions.transforms.Transforms;
 import org.apache.gravitino.rel.indexes.Index;
 import org.apache.gravitino.rel.indexes.Indexes;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Routes Gravitino catalog operations to the Fluss Admin API via {@link FlussConnectorOps}. One
@@ -71,8 +78,14 @@ import org.apache.gravitino.rel.indexes.Indexes;
  */
 public class FlussCatalogOperations implements CatalogOperations, SupportsSchemas, TableCatalog {
 
+  private static final Logger LOG = LoggerFactory.getLogger(FlussCatalogOperations.class);
+
+  /** Catalog property: how often the tiering observer polls for readable lake snapshots. */
+  static final String TIERING_RECONCILE_INTERVAL_MS_KEY = "tiering.reconcile-interval-ms";
+
   private FlussConnectorOps ops;
   private CatalogInfo catalogInfo;
+  private FlussTieringLinkObserver tieringObserver;
 
   /** Initializes the connection and timeout from catalog properties. */
   @Override
@@ -87,6 +100,43 @@ public class FlussCatalogOperations implements CatalogOperations, SupportsSchema
             config.get(FlussPropertyKeys.CLIENT_REQUEST_TIMEOUT_MS),
             FlussPropertyKeys.DEFAULT_REQUEST_TIMEOUT_MS);
     this.ops = new FlussConnectorOps(connection, timeoutMs);
+
+    // Phase-3: start the tiering observer if the catalog opted in by setting a positive
+    // tiering.reconcile-interval-ms. The observer polls Fluss for readable lake snapshots and
+    // promotes PENDING tier links to ACTIVE by registering the lake counterpart as a Gravitino
+    // TableEntity (carrying gravitino.tiering.source) via FlussLakeTableRegistrar.
+    long intervalMs = parseLongOrDefault(config.get(TIERING_RECONCILE_INTERVAL_MS_KEY), 0L);
+    if (intervalMs > 0) {
+      try {
+        GravitinoEnv env = GravitinoEnv.getInstance();
+        Namespace catalogNamespace = Namespace.of(info.namespace().level(0), info.name());
+        EntityStoreFlussTieringLinkStore store =
+            new EntityStoreFlussTieringLinkStore(env.entityStore(), catalogNamespace);
+        TableDispatcher tables = env.tableDispatcher();
+        FlussLakeTableRegistrar registrar = new FlussLakeTableRegistrar(tables);
+        this.tieringObserver =
+            new FlussTieringLinkObserver(
+                this.ops,
+                store,
+                registrar,
+                /* schema resolver: filled in by the bootstrap follow-up that reads the Fluss
+                 * TableInfo via this.ops.withAdmin("getTableInfo", ...) and projects columns. */
+                src -> new Column[0]);
+        this.tieringObserver.start(intervalMs);
+        LOG.info(
+            "Fluss tiering observer started for catalog {} (interval={}ms)",
+            info.name(),
+            intervalMs);
+      } catch (RuntimeException bootFailure) {
+        // Observer is opt-in and best-effort at bootstrap; a failure here must not prevent the
+        // catalog from opening. The next server restart can retry.
+        LOG.warn(
+            "Failed to start Fluss tiering observer for catalog {} — tier transitions will not "
+                + "happen until the observer can boot. Cause: {}",
+            info.name(),
+            bootFailure.getMessage());
+      }
+    }
   }
 
   // ---------- Schemas ----------
@@ -260,6 +310,13 @@ public class FlussCatalogOperations implements CatalogOperations, SupportsSchema
 
   @Override
   public void close() throws IOException {
+    if (tieringObserver != null) {
+      try {
+        tieringObserver.close();
+      } catch (RuntimeException observerClose) {
+        LOG.warn("Failed to close Fluss tiering observer cleanly", observerClose);
+      }
+    }
     if (ops != null) ops.close();
   }
 

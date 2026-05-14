@@ -49,6 +49,8 @@ import org.apache.gravitino.meta.AuditInfo;
 import org.apache.gravitino.meta.GroupEntity;
 import org.apache.gravitino.meta.RoleEntity;
 import org.apache.gravitino.meta.UserEntity;
+import org.apache.gravitino.tiering.LakeTieringPropagator;
+import org.apache.gravitino.tiering.TieringWriteGuard;
 import org.apache.gravitino.utils.PrincipalUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -62,10 +64,31 @@ class PermissionManager {
 
   private final EntityStore store;
   private final RoleManager roleManager;
+  private final TieringWriteGuard tieringWriteGuard;
+  private final LakeTieringPropagator tieringPropagator;
 
   PermissionManager(EntityStore store, RoleManager roleManager) {
+    this(
+        store,
+        roleManager,
+        new TieringWriteGuard(org.apache.gravitino.tiering.LakeTieringIndex.EMPTY),
+        LakeTieringPropagator.NOOP);
+  }
+
+  PermissionManager(
+      EntityStore store, RoleManager roleManager, TieringWriteGuard tieringWriteGuard) {
+    this(store, roleManager, tieringWriteGuard, LakeTieringPropagator.NOOP);
+  }
+
+  PermissionManager(
+      EntityStore store,
+      RoleManager roleManager,
+      TieringWriteGuard tieringWriteGuard,
+      LakeTieringPropagator tieringPropagator) {
     this.store = store;
     this.roleManager = roleManager;
+    this.tieringWriteGuard = tieringWriteGuard;
+    this.tieringPropagator = tieringPropagator;
   }
 
   User grantRolesToUser(String metalake, List<String> roles, String user) {
@@ -139,6 +162,19 @@ class PermissionManager {
                       .map(roleEntity -> filterSecurableObjects(roleEntity, metalake, catalogName))
                       .collect(Collectors.toList()),
                   updatedUser));
+
+      // Phase-3 lake-tier push-down hook: NOOP by default. A concrete implementation routes
+      // SELECT_TABLE grants to lake-side authorizers that need out-of-band sync (today: Paimon).
+      try {
+        tieringPropagator.onGrantedRolesToUser(
+            roleEntitiesToGrant.stream().map(r -> (Role) r).collect(Collectors.toList()),
+            updatedUser);
+      } catch (RuntimeException propagatorFailure) {
+        LOG.warn(
+            "Lake-tier propagator failed for user {} after grant; grant remains committed",
+            user,
+            propagatorFailure);
+      }
 
       return updatedUser;
     } catch (NoSuchEntityException nse) {
@@ -424,6 +460,10 @@ class PermissionManager {
 
   Role grantPrivilegesToRole(
       String metalake, String role, MetadataObject object, Set<Privilege> privileges) {
+    // Phase-3 tiering write protection: refuse MODIFY_TABLE grants against ACTIVE tier
+    // targets *before* any entity-store mutation. The guard is a no-op when no
+    // LakeTieringIndex has been wired (default: LakeTieringIndex.EMPTY).
+    tieringWriteGuard.validate(object, privileges);
     try {
       AuthorizationPluginCallbackWrapper authorizationPluginCallbackWrapper =
           new AuthorizationPluginCallbackWrapper();
