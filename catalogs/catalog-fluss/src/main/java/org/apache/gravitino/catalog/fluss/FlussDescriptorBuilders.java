@@ -60,6 +60,14 @@ public final class FlussDescriptorBuilders {
             pkCols.add(field[0]);
           }
           schemaBuilder.primaryKey(pkCols);
+        } else {
+          // Fluss 0.9 only supports primary-key indexes. Reject everything else
+          // explicitly (UNIQUE_KEY, future enum values) instead of silently
+          // dropping — users would otherwise see a successful CREATE and a
+          // missing index on read-back. Mirrors the loud rejection style used
+          // for non-identity partitioning and non-HASH distribution.
+          throw new IllegalArgumentException(
+              "Fluss only supports PRIMARY_KEY indexes, got " + idx.type() + " on " + idx.name());
         }
       }
     }

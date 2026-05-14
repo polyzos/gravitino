@@ -19,6 +19,9 @@
 
 package org.apache.gravitino.flink.connector.fluss;
 
+import java.util.HashMap;
+import java.util.Map;
+import org.apache.flink.table.catalog.ObjectPath;
 import org.apache.gravitino.flink.connector.CatalogPropertiesConverter;
 import org.apache.gravitino.flink.connector.SchemaAndTablePropertiesConverter;
 
@@ -69,5 +72,35 @@ public class FlussPropertiesConverter
   @Override
   public String getFlinkCatalogType() {
     return GravitinoFlussCatalogFactoryOptions.IDENTIFIER;
+  }
+
+  /**
+   * Merges the catalog-level {@code bootstrap.servers} into each table's per-table option map.
+   *
+   * <p>Fluss's own {@code FlinkTableFactory.toFlussClientConfig} (in {@code fluss-flink-1.18})
+   * reads {@code bootstrap.servers} from the per-table options it receives from {@code
+   * DynamicTableFactory.Context.getCatalogTable().getOptions()}, not from the catalog config. The
+   * {@link SchemaAndTablePropertiesConverter} default returns only the Gravitino table properties,
+   * so without this override the catalog-level {@code bootstrap.servers} never reaches Fluss's
+   * factory and INSERT/SELECT planning fails with a {@code NullPointerException} at {@code
+   * Configuration.setValueInternal}. Table-level overrides (rare, but supported) take precedence
+   * over the catalog value.
+   *
+   * @param flinkCatalogProperties catalog-level options (already converted to Flink form).
+   * @param gravitinoTableProperties per-table options as stored in Gravitino.
+   * @param tablePath identifier of the table being loaded; unused here.
+   * @return the merged per-table option map handed to Flink.
+   */
+  @Override
+  public Map<String, String> toFlinkTableProperties(
+      Map<String, String> flinkCatalogProperties,
+      Map<String, String> gravitinoTableProperties,
+      ObjectPath tablePath) {
+    Map<String, String> merged = new HashMap<>(gravitinoTableProperties);
+    String catalogBootstrap = flinkCatalogProperties.get(BOOTSTRAP_SERVERS);
+    if (catalogBootstrap != null && !merged.containsKey(BOOTSTRAP_SERVERS)) {
+      merged.put(BOOTSTRAP_SERVERS, catalogBootstrap);
+    }
+    return merged;
   }
 }

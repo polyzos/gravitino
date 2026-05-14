@@ -54,12 +54,15 @@ import org.apache.gravitino.rel.Column;
 import org.apache.gravitino.rel.Table;
 import org.apache.gravitino.rel.TableCatalog;
 import org.apache.gravitino.rel.TableChange;
+import org.apache.gravitino.rel.expressions.NamedReference;
 import org.apache.gravitino.rel.expressions.distributions.Distribution;
 import org.apache.gravitino.rel.expressions.distributions.Distributions;
 import org.apache.gravitino.rel.expressions.distributions.Strategy;
 import org.apache.gravitino.rel.expressions.sorts.SortOrder;
 import org.apache.gravitino.rel.expressions.transforms.Transform;
+import org.apache.gravitino.rel.expressions.transforms.Transforms;
 import org.apache.gravitino.rel.indexes.Index;
+import org.apache.gravitino.rel.indexes.Indexes;
 
 /**
  * Routes Gravitino catalog operations to the Fluss Admin API via {@link FlussConnectorOps}. One
@@ -279,11 +282,47 @@ public class FlussCatalogOperations implements CatalogOperations, SupportsSchema
                         .build())
             .collect(Collectors.toList());
 
+    // Indexes — Fluss only has the primary key (see FlussDescriptorBuilders).
+    Index[] indexes;
+    if (info.hasPrimaryKey()) {
+      String[][] pkFields =
+          info.getPrimaryKeys().stream().map(c -> new String[] {c}).toArray(String[][]::new);
+      indexes =
+          new Index[] {Indexes.primary("primary", pkFields, java.util.Collections.emptyMap())};
+    } else {
+      indexes = new Index[0];
+    }
+
+    // Partitioning — identity transforms only (FlussDescriptorBuilders enforces this on write).
+    Transform[] partitioning;
+    if (info.isPartitioned()) {
+      partitioning =
+          info.getPartitionKeys().stream().map(Transforms::identity).toArray(Transform[]::new);
+    } else {
+      partitioning = new Transform[0];
+    }
+
+    // Distribution — Fluss is HASH-only. Surface the bucket count even when the key is
+    // implicit (Fluss derives a default bucket key from the PK for KV tables).
+    Distribution distribution;
+    if (info.hasBucketKey()) {
+      NamedReference[] bucketRefs =
+          info.getBucketKeys().stream().map(NamedReference::field).toArray(NamedReference[]::new);
+      distribution = Distributions.hash(info.getNumBuckets(), bucketRefs);
+    } else if (info.getNumBuckets() > 0) {
+      distribution = Distributions.hash(info.getNumBuckets());
+    } else {
+      distribution = Distributions.NONE;
+    }
+
     return FlussTable.builder()
         .withName(info.getTablePath().getTableName())
         .withColumns(columns.toArray(new Column[0]))
         .withComment(info.getComment().orElse(null))
         .withProperties(info.getProperties().toMap())
+        .withPartitioning(partitioning)
+        .withDistribution(distribution)
+        .withIndexes(indexes)
         .withAuditInfo(currentAudit())
         .build();
   }
