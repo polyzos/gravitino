@@ -654,7 +654,14 @@ public class GravitinoEnv {
       // covers every Fluss / future-streaming catalog in the metalake.
       AccessControlManager accessControlManager =
           new AccessControlManager(
-              entityStore, idGenerator, config, new EntityStoreLakeTieringIndex(entityStore));
+              entityStore,
+              idGenerator,
+              config,
+              // Pass the table dispatcher so the index can fall back to a backend-merged
+              // loadTable when the entity-store-side TableEntity carries empty properties
+              // (typical for lakehouse-iceberg + IRC-imported tables, where the
+              // tiering-source back-reference lives in iceberg metadata only).
+              new EntityStoreLakeTieringIndex(entityStore, tableDispatcher));
       AccessControlEventDispatcher accessControlEventDispatcher =
           new AccessControlEventDispatcher(eventBus, accessControlManager);
       this.accessControlDispatcher = new AccessControlHookDispatcher(accessControlEventDispatcher);

@@ -20,30 +20,19 @@ package org.apache.gravitino.tiering;
 
 /**
  * Public property keys that constitute the lake-tiering protocol between Gravitino's core
- * write-protection layer and the streaming-catalog modules that drive the tier state machine.
+ * write-protection layer and the streaming-catalog modules that produce lake-side {@code
+ * TableEntity}s.
  *
- * <p>These property keys appear on {@code TableEntity} property maps and are visible to clients via
- * the REST API — they are part of the protocol surface, not internal implementation detail.
- * Producers (e.g. {@code FlussLakeTableRegistrar}, {@code EntityStoreFlussTieringLinkStore}) and
- * consumers (e.g. {@code EntityStoreLakeTieringIndex}) reference these constants so a rename in one
- * place propagates everywhere.
+ * <p>The protocol is intentionally minimal: one key, set on the <em>lake</em> table, declares "this
+ * entity was materialised by tiering from the named streaming source." The streaming-side source
+ * carries no Gravitino-controlled tiering properties — Fluss owns "is tiering enabled?" via its own
+ * {@code table.datalake.enabled} table config, and lake-entity existence in Gravitino IS the
+ * activation signal.
  */
 public final class LakeTieringProperties {
 
   /**
-   * Property set on the <em>source</em> table (streaming side, e.g. a Fluss table) when tiering is
-   * enabled. Encodes the fully-qualified name of the lake counterpart.
-   */
-  public static final String TIERING_TARGET = "gravitino.tiering.target";
-
-  /**
-   * Property set on the <em>source</em> table tracking the lifecycle state of the tier link. One of
-   * {@link LakeTieringRef.State#name()}.
-   */
-  public static final String TIERING_STATE = "gravitino.tiering.state";
-
-  /**
-   * Property set on the <em>lake</em> table when the streaming-catalog observer materialises its
+   * Property set on the <em>lake</em> table when a streaming-catalog observer materialises its
    * counterpart as a Gravitino-managed {@code TableEntity}. Encodes the fully-qualified name of the
    * streaming-side source — used by {@link LakeTieringIndex} to resolve "is this lake table a tier
    * target?" in O(1).

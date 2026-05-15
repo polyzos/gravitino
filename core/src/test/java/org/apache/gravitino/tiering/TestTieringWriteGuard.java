@@ -40,10 +40,14 @@ import org.junit.jupiter.api.Test;
 
 class TestTieringWriteGuard {
 
+  private static final String METALAKE = "prod";
   private static final NameIdentifier FLUSS_SRC =
       NameIdentifier.of("fluss_streaming", "events", "page_views");
+  // The index is keyed by the fully qualified, metalake-prefixed identifier — that's what
+  // the guard now passes to LakeTieringIndex.findByLakeTarget after the fix that prepends
+  // the metalake to SecurableObject#fullName().
   private static final NameIdentifier LAKE_TGT =
-      NameIdentifier.of("iceberg_lake", "events", "page_views");
+      NameIdentifier.of(METALAKE, "iceberg_lake", "events", "page_views");
 
   /** Minimal in-package fake — avoids Mockito, matches Phase 1/2 philosophy. */
   private static final class FakeIndex implements LakeTieringIndex {
@@ -76,7 +80,8 @@ class TestTieringWriteGuard {
     List<SecurableObject> objects =
         Arrays.asList(lakeTable("page_views", Privileges.ModifyTable.allow()));
 
-    ForbiddenException ex = assertThrows(ForbiddenException.class, () -> guard.validate(objects));
+    ForbiddenException ex =
+        assertThrows(ForbiddenException.class, () -> guard.validate(METALAKE, objects));
     assertTrue(ex.getMessage().contains("fluss_streaming"));
     assertTrue(ex.getMessage().contains("page_views"));
   }
@@ -91,7 +96,7 @@ class TestTieringWriteGuard {
     List<SecurableObject> objects =
         Arrays.asList(lakeTable("page_views", Privileges.SelectTable.allow()));
 
-    assertDoesNotThrow(() -> guard.validate(objects));
+    assertDoesNotThrow(() -> guard.validate(METALAKE, objects));
   }
 
   @Test
@@ -104,7 +109,7 @@ class TestTieringWriteGuard {
     List<SecurableObject> objects =
         Arrays.asList(lakeTable("page_views", Privileges.ModifyTable.allow()));
 
-    assertDoesNotThrow(() -> guard.validate(objects));
+    assertDoesNotThrow(() -> guard.validate(METALAKE, objects));
   }
 
   @Test
@@ -117,7 +122,7 @@ class TestTieringWriteGuard {
     List<SecurableObject> objects =
         Arrays.asList(lakeTable("page_views", Privileges.ModifyTable.allow()));
 
-    assertDoesNotThrow(() -> guard.validate(objects));
+    assertDoesNotThrow(() -> guard.validate(METALAKE, objects));
   }
 
   @Test
@@ -127,7 +132,7 @@ class TestTieringWriteGuard {
     List<SecurableObject> objects =
         Arrays.asList(lakeTable("page_views", Privileges.ModifyTable.allow()));
 
-    assertDoesNotThrow(() -> guard.validate(objects));
+    assertDoesNotThrow(() -> guard.validate(METALAKE, objects));
   }
 
   @Test
@@ -137,19 +142,20 @@ class TestTieringWriteGuard {
     List<SecurableObject> objects =
         Arrays.asList(lakeTable("page_views", Privileges.ModifyTable.allow()));
 
-    assertDoesNotThrow(() -> guard.validate(objects));
+    assertDoesNotThrow(() -> guard.validate(METALAKE, objects));
   }
 
   @Test
   void emptyObjectListIsNoOp() {
     TieringWriteGuard guard = new TieringWriteGuard(LakeTieringIndex.EMPTY);
-    assertDoesNotThrow(() -> guard.validate(Collections.emptyList()));
+    assertDoesNotThrow(() -> guard.validate(METALAKE, Collections.emptyList()));
   }
 
   @Test
   void nullObjectListIsRejected() {
     TieringWriteGuard guard = new TieringWriteGuard(LakeTieringIndex.EMPTY);
-    assertThrows(NullPointerException.class, () -> guard.validate(null));
+    assertThrows(
+        NullPointerException.class, () -> guard.validate(METALAKE, (List<SecurableObject>) null));
   }
 
   // ---- (MetadataObject, Iterable<Privilege>) overload ----
@@ -168,7 +174,7 @@ class TestTieringWriteGuard {
 
     assertThrows(
         org.apache.gravitino.exceptions.ForbiddenException.class,
-        () -> guard.validate(lake, privs));
+        () -> guard.validate(METALAKE, lake, privs));
   }
 
   @Test
@@ -182,7 +188,8 @@ class TestTieringWriteGuard {
         MetadataObjects.of(
             Arrays.asList("iceberg_lake", "events", "page_views"), MetadataObject.Type.TABLE);
 
-    assertDoesNotThrow(() -> guard.validate(lake, Arrays.asList(Privileges.SelectTable.allow())));
+    assertDoesNotThrow(
+        () -> guard.validate(METALAKE, lake, Arrays.asList(Privileges.SelectTable.allow())));
   }
 
   @Test
@@ -196,7 +203,8 @@ class TestTieringWriteGuard {
         MetadataObjects.of(Arrays.asList("iceberg_lake", "events"), MetadataObject.Type.SCHEMA);
 
     // Even with MODIFY_TABLE listed, the guard does not apply to non-TABLE securables.
-    assertDoesNotThrow(() -> guard.validate(schema, Arrays.asList(Privileges.ModifyTable.allow())));
+    assertDoesNotThrow(
+        () -> guard.validate(METALAKE, schema, Arrays.asList(Privileges.ModifyTable.allow())));
   }
 
   @Test
@@ -207,7 +215,7 @@ class TestTieringWriteGuard {
             Arrays.asList("iceberg_lake", "events", "page_views"), MetadataObject.Type.TABLE);
     assertThrows(
         NullPointerException.class,
-        () -> guard.validate((MetadataObject) null, Collections.emptyList()));
-    assertThrows(NullPointerException.class, () -> guard.validate(lake, null));
+        () -> guard.validate(METALAKE, (MetadataObject) null, Collections.emptyList()));
+    assertThrows(NullPointerException.class, () -> guard.validate(METALAKE, lake, null));
   }
 }

@@ -62,14 +62,18 @@ public final class TieringWriteGuard {
    * an ACTIVE tier target. Non-table objects, non-modify privileges, and unknown tables are left
    * untouched.
    *
+   * @param metalake the metalake the role belongs to; required so the guard can build a fully
+   *     qualified {@link NameIdentifier} ({@code metalake.catalog.schema.table}) for the entity
+   *     store lookup. {@link SecurableObject#fullName()} omits the metalake.
    * @param objects the securables to validate (non-null; may be empty).
    * @throws ForbiddenException if any object would grant {@code MODIFY_TABLE} on a tier-managed
    *     lake table.
    */
-  public void validate(List<SecurableObject> objects) {
+  public void validate(String metalake, List<SecurableObject> objects) {
+    Objects.requireNonNull(metalake, "metalake");
     Objects.requireNonNull(objects, "objects");
     for (SecurableObject so : objects) {
-      validate(so, so.privileges());
+      validate(metalake, so, so.privileges());
     }
   }
 
@@ -78,18 +82,27 @@ public final class TieringWriteGuard {
    * the shape of {@code PermissionManager.grantPrivilegesToRole}, which already passes a {@link
    * MetadataObject} and a privilege set rather than a {@link SecurableObject}.
    *
+   * @param metalake the metalake the grant targets; combined with {@code object.fullName()} to
+   *     build the 4-part {@link NameIdentifier} the entity store expects.
    * @param object the target metadata object (non-null).
    * @param privileges the privileges about to be granted (non-null).
    * @throws ForbiddenException if {@code object} is a table that is the ACTIVE target of a tier
    *     link and {@code privileges} contains {@code MODIFY_TABLE}.
    */
-  public void validate(MetadataObject object, Iterable<? extends Privilege> privileges) {
+  public void validate(
+      String metalake, MetadataObject object, Iterable<? extends Privilege> privileges) {
+    Objects.requireNonNull(metalake, "metalake");
     Objects.requireNonNull(object, "object");
     Objects.requireNonNull(privileges, "privileges");
     if (object.type() != MetadataObject.Type.TABLE) {
       return;
     }
-    NameIdentifier id = NameIdentifier.parse(object.fullName());
+    // SecurableObject#fullName() returns `catalog.schema.table` — a 3-part name without the
+    // metalake. The entity store keys table entities by their fully qualified 4-part identifier
+    // (`metalake.catalog.schema.table`), so we must prepend the metalake here. Without this,
+    // EntityStore.get throws IllegalNamespaceException("namespace must have 3 levels") and the
+    // guard silently degrades to "allow everything".
+    NameIdentifier id = NameIdentifier.parse(metalake + "." + object.fullName());
     Optional<LakeTieringRef> ref = tieringIndex.findByLakeTarget(id);
     if (!ref.isPresent() || ref.get().state() != LakeTieringRef.State.ACTIVE) {
       return;

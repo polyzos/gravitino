@@ -19,6 +19,7 @@
 package org.apache.gravitino.catalog.fluss;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import javax.annotation.Nullable;
@@ -78,7 +79,28 @@ public final class FlussDescriptorBuilders {
       builder.comment(comment);
     }
     if (properties != null && !properties.isEmpty()) {
-      builder.customProperties(properties);
+      // Split properties between Fluss-engine-recognized table config (`table.*`)
+      // and arbitrary user-defined custom properties. The engine reads keys like
+      // table.datalake.enabled / table.datalake.freshness / table.replication.factor
+      // ONLY from `properties(...)`. Anything dumped into `customProperties(...)` is
+      // invisible to TableConfig.isDataLakeEnabled() and friends — which is why
+      // before this split the tiering observer never saw any tier-enabled tables
+      // even after a successful CREATE TABLE with table.datalake.enabled=true.
+      Map<String, String> engineProps = new HashMap<>();
+      Map<String, String> customProps = new HashMap<>();
+      for (Map.Entry<String, String> e : properties.entrySet()) {
+        if (e.getKey().startsWith("table.")) {
+          engineProps.put(e.getKey(), e.getValue());
+        } else {
+          customProps.put(e.getKey(), e.getValue());
+        }
+      }
+      if (!engineProps.isEmpty()) {
+        builder.properties(engineProps);
+      }
+      if (!customProps.isEmpty()) {
+        builder.customProperties(customProps);
+      }
     }
     if (partitioning != null && partitioning.length > 0) {
       List<String> partCols = new ArrayList<>();

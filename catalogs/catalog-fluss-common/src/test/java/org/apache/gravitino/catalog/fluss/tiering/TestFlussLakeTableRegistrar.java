@@ -24,86 +24,65 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.time.Instant;
 import org.apache.gravitino.NameIdentifier;
-import org.apache.gravitino.exceptions.TableAlreadyExistsException;
+import org.apache.gravitino.exceptions.NoSuchTableException;
 import org.apache.gravitino.rel.Column;
+import org.apache.gravitino.rel.TableChange;
 import org.apache.gravitino.rel.types.Types;
 import org.junit.jupiter.api.Test;
 
 class TestFlussLakeTableRegistrar {
 
   private static final NameIdentifier SOURCE =
-      NameIdentifier.of("fluss_streaming", "events", "page_views");
+      NameIdentifier.of("prod", "fluss_streaming", "events", "page_views");
   private static final NameIdentifier TARGET =
-      NameIdentifier.of("iceberg_lake", "events", "page_views");
+      NameIdentifier.of("prod", "iceberg_lake", "events", "page_views");
 
   @Test
-  void firstCallCreatesTableAndCarriesTierSourceProperty() {
+  void stampsTieringSourcePropertyViaAlterTable() {
     RecordingTableDispatcher tables = new RecordingTableDispatcher();
     FlussLakeTableRegistrar registrar = new FlussLakeTableRegistrar(tables);
 
-    boolean created =
-        registrar.registerLakeTable(
-            new FlussTieringLink(SOURCE, TARGET, FlussTieringLink.State.PENDING, Instant.now()),
-            () -> columns());
+    boolean stamped = registrar.registerLakeTable(SOURCE, TARGET, this::columns);
 
-    assertTrue(created);
-    assertEquals(1, tables.callCount);
-    assertEquals(TARGET, tables.lastIdent);
-    assertNotNull(tables.lastProperties);
-    assertEquals(
-        SOURCE.toString(),
-        tables.lastProperties.get(FlussLakeTableRegistrar.TIERING_SOURCE_PROPERTY));
-    assertTrue(tables.lastComment.contains(SOURCE.toString()));
+    assertTrue(stamped);
+    assertEquals(1, tables.alterCallCount);
+    assertEquals(TARGET, tables.lastAlterIdent);
+    assertNotNull(tables.lastAlterChanges);
+    assertEquals(1, tables.lastAlterChanges.length);
+    TableChange.SetProperty setProp = (TableChange.SetProperty) tables.lastAlterChanges[0];
+    assertEquals(FlussLakeTableRegistrar.TIERING_SOURCE_PROPERTY, setProp.getProperty());
+    assertEquals(SOURCE.toString(), setProp.getValue());
   }
 
   @Test
-  void duplicateCreateIsTreatedAsIdempotent() {
+  void returnsFalseWhenLakeTableIsMissing() {
     RecordingTableDispatcher tables = new RecordingTableDispatcher();
-    tables.failNextWith = new TableAlreadyExistsException("already exists");
+    tables.alterNextWith = new NoSuchTableException("missing");
     FlussLakeTableRegistrar registrar = new FlussLakeTableRegistrar(tables);
 
-    boolean created =
-        registrar.registerLakeTable(
-            new FlussTieringLink(SOURCE, TARGET, FlussTieringLink.State.PENDING, Instant.now()),
-            () -> columns());
-
-    assertFalse(created);
+    assertFalse(registrar.registerLakeTable(SOURCE, TARGET, this::columns));
   }
 
   @Test
-  void columnsSupplierIsInvokedExactlyOnce() {
-    RecordingTableDispatcher tables = new RecordingTableDispatcher();
-    FlussLakeTableRegistrar registrar = new FlussLakeTableRegistrar(tables);
-    int[] invocations = new int[] {0};
-
-    registrar.registerLakeTable(
-        new FlussTieringLink(SOURCE, TARGET, FlussTieringLink.State.PENDING, Instant.now()),
-        () -> {
-          invocations[0]++;
-          return columns();
-        });
-
-    assertEquals(1, invocations[0]);
-  }
-
-  @Test
-  void rejectsNullLink() {
+  void rejectsNullSource() {
     FlussLakeTableRegistrar registrar = new FlussLakeTableRegistrar(new RecordingTableDispatcher());
     assertThrows(
-        NullPointerException.class, () -> registrar.registerLakeTable(null, this::columns));
+        NullPointerException.class, () -> registrar.registerLakeTable(null, TARGET, this::columns));
+  }
+
+  @Test
+  void rejectsNullTarget() {
+    FlussLakeTableRegistrar registrar = new FlussLakeTableRegistrar(new RecordingTableDispatcher());
+    assertThrows(
+        NullPointerException.class, () -> registrar.registerLakeTable(SOURCE, null, this::columns));
   }
 
   @Test
   void rejectsNullColumnsSupplier() {
     FlussLakeTableRegistrar registrar = new FlussLakeTableRegistrar(new RecordingTableDispatcher());
     assertThrows(
-        NullPointerException.class,
-        () ->
-            registrar.registerLakeTable(
-                new FlussTieringLink(SOURCE, TARGET, FlussTieringLink.State.PENDING, Instant.now()),
-                null));
+        NullPointerException.class, () -> registrar.registerLakeTable(SOURCE, TARGET, null));
   }
 
   @Test

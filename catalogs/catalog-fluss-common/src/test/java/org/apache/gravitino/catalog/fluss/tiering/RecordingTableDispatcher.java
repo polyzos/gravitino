@@ -23,7 +23,6 @@ import org.apache.gravitino.NameIdentifier;
 import org.apache.gravitino.Namespace;
 import org.apache.gravitino.catalog.TableDispatcher;
 import org.apache.gravitino.exceptions.NoSuchTableException;
-import org.apache.gravitino.exceptions.TableAlreadyExistsException;
 import org.apache.gravitino.rel.Column;
 import org.apache.gravitino.rel.Table;
 import org.apache.gravitino.rel.TableChange;
@@ -33,19 +32,18 @@ import org.apache.gravitino.rel.expressions.transforms.Transform;
 import org.apache.gravitino.rel.indexes.Index;
 
 /**
- * Minimal {@link TableDispatcher} fake that records the arguments passed to {@code createTable}.
+ * Minimal {@link TableDispatcher} fake that records the arguments passed to {@code alterTable}.
  * Every other method throws {@link UnsupportedOperationException} because {@link
- * FlussLakeTableRegistrar} only calls {@code createTable}.
+ * FlussLakeTableRegistrar} only calls {@code alterTable}.
  */
 final class RecordingTableDispatcher implements TableDispatcher {
 
-  int callCount;
-  NameIdentifier lastIdent;
-  String lastComment;
-  Map<String, String> lastProperties;
+  int alterCallCount;
+  NameIdentifier lastAlterIdent;
+  TableChange[] lastAlterChanges;
 
-  /** If set, the next {@code createTable} call throws this exception instead of recording. */
-  TableAlreadyExistsException failNextWith;
+  /** If set, the next {@code alterTable} call throws this exception instead of recording. */
+  NoSuchTableException alterNextWith;
 
   @Override
   public Table createTable(
@@ -57,16 +55,7 @@ final class RecordingTableDispatcher implements TableDispatcher {
       Distribution distribution,
       SortOrder[] sortOrders,
       Index[] indexes) {
-    if (failNextWith != null) {
-      TableAlreadyExistsException err = failNextWith;
-      failNextWith = null;
-      throw err;
-    }
-    callCount++;
-    lastIdent = ident;
-    lastComment = comment;
-    lastProperties = properties;
-    return null; // FlussLakeTableRegistrar ignores the return value
+    throw new UnsupportedOperationException();
   }
 
   @Override
@@ -81,7 +70,15 @@ final class RecordingTableDispatcher implements TableDispatcher {
 
   @Override
   public Table alterTable(NameIdentifier ident, TableChange... changes) {
-    throw new UnsupportedOperationException();
+    if (alterNextWith != null) {
+      NoSuchTableException err = alterNextWith;
+      alterNextWith = null;
+      throw err;
+    }
+    alterCallCount++;
+    lastAlterIdent = ident;
+    lastAlterChanges = changes;
+    return null;
   }
 
   @Override

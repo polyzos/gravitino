@@ -40,8 +40,6 @@ import org.apache.gravitino.NameIdentifier;
 import org.apache.gravitino.Namespace;
 import org.apache.gravitino.Schema;
 import org.apache.gravitino.SchemaChange;
-import org.apache.gravitino.catalog.TableDispatcher;
-import org.apache.gravitino.catalog.fluss.tiering.EntityStoreFlussTieringLinkStore;
 import org.apache.gravitino.catalog.fluss.tiering.FlussLakeTableRegistrar;
 import org.apache.gravitino.catalog.fluss.tiering.FlussTieringLinkObserver;
 import org.apache.gravitino.connector.CatalogInfo;
@@ -83,6 +81,11 @@ public class FlussCatalogOperations implements CatalogOperations, SupportsSchema
   /** Catalog property: how often the tiering observer polls for readable lake snapshots. */
   static final String TIERING_RECONCILE_INTERVAL_MS_KEY = "tiering.reconcile-interval-ms";
 
+  /**
+   * Catalog property: name of the Gravitino lake catalog the observer registers tier targets in.
+   */
+  static final String TIERING_TARGET_CATALOG_KEY = "tiering.target.catalog";
+
   private FlussConnectorOps ops;
   private CatalogInfo catalogInfo;
   private FlussTieringLinkObserver tieringObserver;
@@ -101,32 +104,38 @@ public class FlussCatalogOperations implements CatalogOperations, SupportsSchema
             FlussPropertyKeys.DEFAULT_REQUEST_TIMEOUT_MS);
     this.ops = new FlussConnectorOps(connection, timeoutMs);
 
-    // Phase-3: start the tiering observer if the catalog opted in by setting a positive
-    // tiering.reconcile-interval-ms. The observer polls Fluss for readable lake snapshots and
-    // promotes PENDING tier links to ACTIVE by registering the lake counterpart as a Gravitino
-    // TableEntity (carrying gravitino.tiering.source) via FlussLakeTableRegistrar.
+    // Phase-3: start the tiering observer if the catalog opted in via a positive
+    // tiering.reconcile-interval-ms. The observer scans Fluss's databases / tables directly each
+    // pass: for any table with table.datalake.enabled=true whose lake counterpart in the
+    // configured target catalog is not yet a Gravitino TableEntity, it probes
+    // Admin.getReadableLakeSnapshot and registers the lake table (carrying
+    // gravitino.tiering.source) via FlussLakeTableRegistrar. No PENDING/ACTIVE state machine —
+    // Fluss owns "is tiering enabled?" and entity-store existence is the activation signal.
     long intervalMs = parseLongOrDefault(config.get(TIERING_RECONCILE_INTERVAL_MS_KEY), 0L);
-    if (intervalMs > 0) {
+    String lakeCatalogName = config.get(TIERING_TARGET_CATALOG_KEY);
+    if (intervalMs > 0 && lakeCatalogName != null && !lakeCatalogName.isEmpty()) {
       try {
         GravitinoEnv env = GravitinoEnv.getInstance();
-        Namespace catalogNamespace = Namespace.of(info.namespace().level(0), info.name());
-        EntityStoreFlussTieringLinkStore store =
-            new EntityStoreFlussTieringLinkStore(env.entityStore(), catalogNamespace);
-        TableDispatcher tables = env.tableDispatcher();
-        FlussLakeTableRegistrar registrar = new FlussLakeTableRegistrar(tables);
+        FlussLakeTableRegistrar registrar = new FlussLakeTableRegistrar(env.tableDispatcher());
+        String metalakeName = info.namespace().level(0);
         this.tieringObserver =
             new FlussTieringLinkObserver(
                 this.ops,
-                store,
+                env.entityStore(),
                 registrar,
-                /* schema resolver: filled in by the bootstrap follow-up that reads the Fluss
-                 * TableInfo via this.ops.withAdmin("getTableInfo", ...) and projects columns. */
-                src -> new Column[0]);
+                metalakeName,
+                info.name(),
+                lakeCatalogName,
+                /* schema resolver: stub for the first cut — the lake table is created with no
+                 * columns. A follow-up will project columns from the Fluss TableInfo so
+                 * lake-side engines can resolve the table without a separate schema fetch. */
+                tableInfo -> new Column[0]);
         this.tieringObserver.start(intervalMs);
         LOG.info(
-            "Fluss tiering observer started for catalog {} (interval={}ms)",
+            "Fluss tiering observer started for catalog {} (interval={}ms, target={})",
             info.name(),
-            intervalMs);
+            intervalMs,
+            lakeCatalogName);
       } catch (RuntimeException bootFailure) {
         // Observer is opt-in and best-effort at bootstrap; a failure here must not prevent the
         // catalog from opening. The next server restart can retry.

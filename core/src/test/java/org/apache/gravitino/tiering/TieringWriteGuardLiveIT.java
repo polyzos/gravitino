@@ -105,7 +105,10 @@ public class TieringWriteGuardLiveIT {
 
   private static final NameIdentifier FLUSS_SOURCE =
       NameIdentifier.of(FLUSS_CATALOG, SCHEMA, TABLE);
-  private static final NameIdentifier LAKE_TARGET = NameIdentifier.of(LAKE_CATALOG, SCHEMA, TABLE);
+  // The guard now parses {@code metalake.catalog.schema.table} from the securable's fullName,
+  // so the index must be keyed by the same 4-part identifier.
+  private static final NameIdentifier LAKE_TARGET =
+      NameIdentifier.of(METALAKE, LAKE_CATALOG, SCHEMA, TABLE);
 
   private static final String JDBC_STORE_PATH =
       "/tmp/gravitino_tieringGuardIT_" + UUID.randomUUID().toString().replace("-", "");

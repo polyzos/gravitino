@@ -463,7 +463,7 @@ class PermissionManager {
     // Phase-3 tiering write protection: refuse MODIFY_TABLE grants against ACTIVE tier
     // targets *before* any entity-store mutation. The guard is a no-op when no
     // LakeTieringIndex has been wired (default: LakeTieringIndex.EMPTY).
-    tieringWriteGuard.validate(object, privileges);
+    tieringWriteGuard.validate(metalake, object, privileges);
     try {
       AuthorizationPluginCallbackWrapper authorizationPluginCallbackWrapper =
           new AuthorizationPluginCallbackWrapper();

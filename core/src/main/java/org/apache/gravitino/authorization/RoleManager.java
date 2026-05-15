@@ -74,7 +74,7 @@ class RoleManager {
       throws RoleAlreadyExistsException {
     // Phase-3 tiering write protection: refuse any MODIFY_TABLE in the initial role
     // payload that targets an ACTIVE tier-managed lake table.
-    tieringWriteGuard.validate(securableObjects);
+    tieringWriteGuard.validate(metalake, securableObjects);
     RoleEntity roleEntity =
         RoleEntity.builder()
             .withId(idGenerator.nextId())
